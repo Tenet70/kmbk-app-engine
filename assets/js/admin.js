@@ -1,37 +1,43 @@
 /**
- * KMBK App Engine Admin Media Picker for Master PWA Icon.
+ * KMBK App Engine Admin Media Pickers (Master Icon & Richer Install Screenshots).
  */
 (function ($) {
 	'use strict';
 
-	$(function () {
+	function bindPicker(btnId, clearId, inputId, previewId, placeholderText, titleText) {
 		var frame = null;
 
-		$('#kmbkae_pick_icon').on('click', function (e) {
+		$(btnId).on('click', function (e) {
 			e.preventDefault();
 			if (frame) {
 				frame.open();
 				return;
 			}
 			frame = wp.media({
-				title: 'Select 512x512 App Icon (PNG)',
-				button: { text: 'Use as App Icon' },
+				title: titleText,
+				button: { text: 'Use Image' },
 				library: { type: 'image' },
 				multiple: false
 			});
 			frame.on('select', function () {
 				var att = frame.state().get('selection').first().toJSON();
-				$('#kmbkae_icon_id').val(att.id);
+				$(inputId).val(att.id);
 				var url = (att.sizes && att.sizes.thumbnail) ? att.sizes.thumbnail.url : att.url;
-				$('#kmbkae_icon_preview').html('<img src="' + url + '" alt="" />');
+				$(previewId).html('<img src="' + url + '" alt="" />');
 			});
 			frame.open();
 		});
 
-		$('#kmbkae_clear_icon').on('click', function (e) {
+		$(clearId).on('click', function (e) {
 			e.preventDefault();
-			$('#kmbkae_icon_id').val('0');
-			$('#kmbkae_icon_preview').html('<span>512×512</span>');
+			$(inputId).val('0');
+			$(previewId).html('<span>' + placeholderText + '</span>');
 		});
+	}
+
+	$(function () {
+		bindPicker('#kmbkae_pick_icon', '#kmbkae_clear_icon', '#kmbkae_icon_id', '#kmbkae_icon_preview', '512×512', 'Select 512x512 App Icon (PNG)');
+		bindPicker('#kmbkae_pick_ss_mobile', '#kmbkae_clear_ss_mobile', '#kmbkae_ss_mobile_id', '#kmbkae_ss_mobile_preview', 'Mobile', 'Select Mobile Screenshot (Narrow)');
+		bindPicker('#kmbkae_pick_ss_desktop', '#kmbkae_clear_ss_desktop', '#kmbkae_ss_desktop_id', '#kmbkae_ss_desktop_preview', 'Desktop', 'Select Desktop Screenshot (Wide)');
 	});
 })(jQuery);

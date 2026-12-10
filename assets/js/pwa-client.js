@@ -1,5 +1,7 @@
 /**
- * KMBK App Engine — Lightweight PWA Runtime (SW registration, Android + iOS Install Prompt, Toasts).
+ * KMBK App Engine — Lightweight PWA Runtime v1.1.0
+ * Handles root-scoped SW registration & safe update reload, Android/iOS/iPadOS install prompts,
+ * targeting checks, auth cache invalidation, event replay queue, and toasts.
  */
 (function () {
 	'use strict';
@@ -8,22 +10,55 @@
 	if (!cfg || !cfg.swUrl) return;
 
 	var DISMISS_KEY = 'kmbkae_prompt_dismissed_until';
+	var PV_KEY = 'kmbkae_session_pageviews';
 	var deferredPrompt = null;
-	var isStandalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
+	var installReported = false;
+	var reloading = false;
+	var eventLog = [];
+
+	function matchesDisplayMode(mode) {
+		return !!(window.matchMedia && window.matchMedia('(display-mode: ' + mode + ')').matches);
+	}
+
+	var isStandalone = matchesDisplayMode('standalone') ||
+		matchesDisplayMode('fullscreen') ||
+		matchesDisplayMode('minimal-ui') ||
+		window.navigator.standalone === true;
+
 	var ua = window.navigator.userAgent || '';
-	var isIos = /iphone|ipad|ipod/i.test(ua) && !window.MSStream;
-	var isSafari = /^((?!chrome|android|crios|fxios).)*safari/i.test(ua);
+	var isIpadOs = navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+	var isIos = (/iphone|ipad|ipod/i.test(ua) || isIpadOs) && !window.MSStream;
+	var isAndroid = /android/i.test(ua);
+	var isMobile = isIos || isAndroid || /mobile/i.test(ua);
+	var isSafari = /^((?!chrome|android|crios|fxios|edgios).)*safari/i.test(ua);
+	var platform = isIos ? 'ios' : (isAndroid ? 'android' : 'desktop');
+
+	function getPageviews() {
+		try {
+			var cur = parseInt(sessionStorage.getItem(PV_KEY) || '0', 10) + 1;
+			sessionStorage.setItem(PV_KEY, String(cur));
+			return cur;
+		} catch (e) {
+			return 1;
+		}
+	}
+	var sessionPageviews = getPageviews();
 
 	function emitEvent(name, detail) {
-		window.dispatchEvent(new CustomEvent('kmbk-app-engine:' + name, { detail: detail || {} }));
+		var payload = Object.assign({ platform: platform, standalone: isStandalone }, detail || {});
+		eventLog.push({ name: name, detail: payload });
+		window.dispatchEvent(new CustomEvent('kmbk-app-engine:' + name, { detail: payload }));
 		if (window.kmbkMetricEngine && typeof window.kmbkMetricEngine.track === 'function') {
-			window.kmbkMetricEngine.track('pwa_' + name, { label: cfg.appName || 'PWA' });
+			window.kmbkMetricEngine.track('pwa_' + name, { label: cfg.appName || 'PWA', platform: platform });
 		}
 	}
 
 	if (isStandalone) {
 		document.documentElement.classList.add('kmbkae-standalone');
-		emitEvent('standalone_launch', { ios: isIos });
+		// Defer standalone_launch slightly so dependent Pro scripts receive it reliably, and also expose via eventLog.
+		setTimeout(function () {
+			emitEvent('standalone_launch', { ios: isIos });
+		}, 0);
 	}
 
 	function isDismissed() {
@@ -41,6 +76,48 @@
 			if (isNaN(days)) days = 14;
 			localStorage.setItem(DISMISS_KEY, String(Date.now() + days * 86400000));
 		} catch (e) {}
+	}
+
+	function passesTargeting() {
+		if (cfg.promptSuppressed) return false;
+		var minPv = parseInt(cfg.minPageviews, 10) || 1;
+		if (sessionPageviews < minPv) return false;
+
+		var dev = cfg.deviceTarget || 'all';
+		if (dev === 'mobile' && !isMobile) return false;
+		if (dev === 'desktop' && isMobile) return false;
+
+		return true;
+	}
+
+	function schedulePrompt(renderFn) {
+		if (!passesTargeting()) return;
+		var delay = parseInt(cfg.promptDelayMs, 10);
+		if (isNaN(delay) || delay < 0) delay = 2500;
+		var minScroll = parseInt(cfg.minScrollPct, 10) || 0;
+
+		function triggerWithDelay() {
+			setTimeout(renderFn, delay);
+		}
+
+		if (minScroll <= 0) {
+			triggerWithDelay();
+			return;
+		}
+
+		var fired = false;
+		function onScroll() {
+			if (fired) return;
+			var docH = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+			var pct = Math.round((window.scrollY / docH) * 100);
+			if (pct >= minScroll) {
+				fired = true;
+				window.removeEventListener('scroll', onScroll);
+				triggerWithDelay();
+			}
+		}
+		window.addEventListener('scroll', onScroll, { passive: true });
+		onScroll();
 	}
 
 	function showToast(text, actionLabel, onAction) {
@@ -74,30 +151,61 @@
 		}
 	}
 
-	// 1. Register Root-Scoped Service Worker & Detect Updates
+	// 1. Register Root-Scoped Service Worker, Safe Waiting Update Flow & Auth Cache Clear
+	var swRegPromise = null;
 	if ('serviceWorker' in navigator) {
-		window.addEventListener('load', function () {
-			navigator.serviceWorker.register(cfg.swUrl, { scope: cfg.swScope || '/' }).then(function (reg) {
-				if (reg.waiting && cfg.toastUpdate) {
-					promptSwReload(reg.waiting);
-				}
-				reg.addEventListener('updatefound', function () {
-					var nw = reg.installing;
-					if (!nw) return;
-					nw.addEventListener('statechange', function () {
-						if (nw.state === 'installed' && navigator.serviceWorker.controller && cfg.toastUpdate) {
-							promptSwReload(nw);
+		swRegPromise = new Promise(function (resolve) {
+			window.addEventListener('load', function () {
+				navigator.serviceWorker.register(cfg.swUrl, { scope: cfg.swScope || '/' }).then(function (reg) {
+					resolve(reg);
+
+					// Clear cached HTML pages when WordPress login/logout cookie flag is present.
+					if (document.cookie.indexOf('kmbkae_clear_pages=1') !== -1) {
+						document.cookie = 'kmbkae_clear_pages=; Max-Age=0; path=' + (cfg.swScope || '/');
+						var target = navigator.serviceWorker.controller || reg.active;
+						if (target) {
+							target.postMessage({ type: 'KMBKAE_CLEAR_PAGE_CACHE' });
 						}
+					}
+
+					if (reg.waiting && cfg.toastUpdate) {
+						promptSwReload(reg.waiting);
+					}
+					reg.addEventListener('updatefound', function () {
+						var nw = reg.installing;
+						if (!nw) return;
+						nw.addEventListener('statechange', function () {
+							if (nw.state === 'installed' && navigator.serviceWorker.controller && cfg.toastUpdate) {
+								promptSwReload(nw);
+							}
+						});
 					});
+				}).catch(function () {
+					resolve(null);
 				});
-			}).catch(function () {});
+			});
+		});
+
+		navigator.serviceWorker.addEventListener('controllerchange', function () {
+			if (reloading) return;
+			if (window.__kmbkaeUserRequestedReload) {
+				reloading = true;
+				window.location.reload();
+			}
 		});
 	}
 
 	function promptSwReload(worker) {
 		showToast((cfg.i18n && cfg.i18n.updateToast) || 'New version available', (cfg.i18n && cfg.i18n.reloadLabel) || 'Refresh', function () {
+			window.__kmbkaeUserRequestedReload = true;
 			worker.postMessage({ type: 'KMBKAE_SKIP_WAITING' });
-			window.location.reload();
+			// Fallback reload if controllerchange doesn't fire within 1.5s.
+			setTimeout(function () {
+				if (!reloading) {
+					reloading = true;
+					window.location.reload();
+				}
+			}, 1500);
 		});
 	}
 
@@ -111,13 +219,19 @@
 		});
 	}
 
-	// 3. Branded Install Banner (Chrome / Edge / Android)
+	// 3. Branded Install Banner (Chrome / Edge / Android / iOS)
+	function themeClass() {
+		if (cfg.promptTheme === 'dark') return ' kmbkae-theme-dark';
+		if (cfg.promptTheme === 'light') return ' kmbkae-theme-light';
+		return ' kmbkae-theme-auto';
+	}
+
 	function renderInstallBanner(mode) {
 		if (isStandalone || document.getElementById('kmbkae-install-banner')) return;
 
 		var wrap = document.createElement('div');
 		wrap.id = 'kmbkae-install-banner';
-		wrap.className = 'kmbkae-banner kmbkae-banner--' + (cfg.promptPosition === 'top' ? 'top' : 'bottom');
+		wrap.className = 'kmbkae-banner kmbkae-banner--' + (cfg.promptPosition === 'top' ? 'top' : 'bottom') + themeClass();
 		wrap.style.setProperty('--kmbkae-accent', cfg.themeColor || '#0f172a');
 
 		var inner = document.createElement('div');
@@ -178,12 +292,18 @@
 		emitEvent('prompt_shown', { mode: mode });
 	}
 
+	function reportInstallOnce(mode) {
+		if (installReported) return;
+		installReported = true;
+		emitEvent('installed', { mode: mode });
+	}
+
 	function triggerNativeInstall(bannerEl) {
 		if (!deferredPrompt) return;
 		deferredPrompt.prompt();
 		deferredPrompt.userChoice.then(function (choice) {
 			if (choice && choice.outcome === 'accepted') {
-				emitEvent('installed', { mode: 'native' });
+				reportInstallOnce('native');
 			} else {
 				setDismissed();
 				emitEvent('prompt_dismissed', { mode: 'native' });
@@ -199,7 +319,7 @@
 
 		var backdrop = document.createElement('div');
 		backdrop.id = 'kmbkae-ios-sheet';
-		backdrop.className = 'kmbkae-ios-backdrop';
+		backdrop.className = 'kmbkae-ios-backdrop' + themeClass();
 		backdrop.style.setProperty('--kmbkae-accent', cfg.themeColor || '#0f172a');
 
 		var card = document.createElement('div');
@@ -249,9 +369,9 @@
 		deferredPrompt = e;
 		updateShortcodeButtons();
 		if (cfg.promptEnabled && !isStandalone && !isDismissed()) {
-			setTimeout(function () {
+			schedulePrompt(function () {
 				renderInstallBanner('native');
-			}, parseInt(cfg.promptDelayMs, 10) || 2500);
+			});
 		}
 	});
 
@@ -259,16 +379,16 @@
 		deferredPrompt = null;
 		var b = document.getElementById('kmbkae-install-banner');
 		if (b) b.remove();
-		emitEvent('installed', { mode: 'browser' });
+		reportInstallOnce('browser');
 	});
 
 	if (isIos && isSafari && !isStandalone && cfg.promptIosEnabled && !isDismissed()) {
-		setTimeout(function () {
+		schedulePrompt(function () {
 			renderInstallBanner('ios');
-		}, parseInt(cfg.promptDelayMs, 10) || 2500);
+		});
 	}
 
-	// 5. Wire up [kmbk_app_engine_install] shortcode buttons
+	// 5. Wire up [kmbk_app_engine_install] shortcode & Gutenberg block buttons
 	function updateShortcodeButtons() {
 		var btns = document.querySelectorAll('[data-kmbkae-install-trigger]');
 		btns.forEach(function (btn) {
@@ -295,6 +415,17 @@
 
 	window.kmbkAppEngine = {
 		isStandalone: isStandalone,
+		isIos: isIos,
+		isAndroid: isAndroid,
+		platform: platform,
+		swReady: function () {
+			return swRegPromise || Promise.resolve(null);
+		},
+		showToast: showToast,
+		emitEvent: emitEvent,
+		getEmittedEvents: function () {
+			return eventLog.slice();
+		},
 		openInstall: function () {
 			if (deferredPrompt) {
 				triggerNativeInstall(document.getElementById('kmbkae-install-banner'));

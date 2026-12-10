@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace KMBKAppEngine;
 
 use KMBKAppEngine\Admin\AdminPage;
+use KMBKAppEngine\Cli\CliCommand;
 use KMBKAppEngine\Frontend\HeadAndPrompt;
 use KMBKAppEngine\Pwa\IconGenerator;
 use KMBKAppEngine\Pwa\ManifestEndpoint;
@@ -74,38 +75,60 @@ final class Plugin {
 		$short_name = mb_substr( trim( $site_name ) ?: 'My App', 0, 12 );
 
 		return array(
-			'enabled'                   => 1,
-			'app_name'                  => $site_name ?: 'My WordPress App',
-			'short_name'                => $short_name,
-			'description'               => (string) get_bloginfo( 'description' ),
-			'start_url'                 => self::default_start_path(),
-			'display'                   => 'standalone',
-			'orientation'               => 'any',
-			'theme_color'               => '#0f172a',
-			'background_color'          => '#ffffff',
-			'icon_attachment_id'        => 0,
-			'icon_maskable_bg'          => '#ffffff',
-			'generated_icons'           => array(),
-			'cache_strategy'            => 'balanced',
-			'cache_version'             => '1',
-			'max_image_entries'         => 60,
-			'bypass_woocommerce'        => 1,
-			'bypass_logged_in'          => 1,
-			'excluded_urls'             => "/wp-admin/\n/wp-login.php\n/wp-json/\n/cart\n/checkout\n/my-account",
-			'offline_mode'              => 'builtin',
-			'offline_page_id'           => 0,
-			'offline_heading'           => 'You are currently offline',
-			'offline_message'           => 'Check your internet connection and tap below to reconnect.',
-			'prompt_enabled'            => 1,
-			'prompt_ios_enabled'        => 1,
-			'prompt_position'           => 'bottom',
-			'prompt_title'              => 'Install ' . ( $site_name ?: 'App' ),
-			'prompt_subtitle'           => 'Add to your home screen for instant access & offline support.',
-			'prompt_button_label'       => 'Install',
-			'prompt_cooldown_days'      => 14,
-			'toast_offline_enabled'     => 1,
-			'toast_update_enabled'      => 1,
-			'delete_data_on_uninstall'  => 0,
+			'enabled'                     => 1,
+			'app_name'                    => $site_name ?: 'My WordPress App',
+			'short_name'                  => $short_name,
+			'description'                 => (string) get_bloginfo( 'description' ),
+			'start_url'                   => self::default_start_path(),
+			'utm_enabled'                 => 1,
+			'utm_source'                  => 'pwa',
+			'utm_medium'                  => 'homescreen',
+			'utm_campaign'                => '',
+			'display'                     => 'standalone',
+			'orientation'                 => 'any',
+			'categories'                  => array(),
+			'theme_color'                 => '#0f172a',
+			'theme_color_dark'            => '',
+			'background_color'            => '#ffffff',
+			'ios_status_bar'              => 'default',
+			'ios_splash_enabled'          => 1,
+			'icon_attachment_id'          => 0,
+			'icon_maskable_bg'            => '#ffffff',
+			'generated_icons'             => array(),
+			'generated_splashes'          => array(),
+			'screenshot_mobile_id'        => 0,
+			'screenshot_desktop_id'       => 0,
+			'share_target_enabled'        => 0,
+			'share_target_action'         => '/',
+			'share_target_param_title'    => 's',
+			'share_target_param_text'     => 'shared_text',
+			'share_target_param_url'      => 'shared_url',
+			'cache_strategy'              => 'balanced',
+			'cache_version'               => '1',
+			'max_image_entries'           => 60,
+			'max_page_entries'            => 50,
+			'max_asset_entries'           => 80,
+			'cache_ttl_hours'             => 24,
+			'navigation_preload'          => 1,
+			'bypass_woocommerce'          => 1,
+			'bypass_logged_in'            => 1,
+			'clear_cache_on_auth'         => 1,
+			'excluded_urls'               => "/wp-admin/\n/wp-login.php\n/wp-json/\n/cart\n/checkout\n/my-account",
+			'offline_mode'                => 'builtin',
+			'offline_page_id'             => 0,
+			'offline_heading'             => 'You are currently offline',
+			'offline_message'             => 'Check your internet connection and tap below to reconnect.',
+			'prompt_enabled'              => 1,
+			'prompt_ios_enabled'          => 1,
+			'prompt_position'             => 'bottom',
+			'prompt_theme'                => 'auto',
+			'prompt_title'                => 'Install ' . ( $site_name ?: 'App' ),
+			'prompt_subtitle'             => 'Add to your home screen for instant access & offline support.',
+			'prompt_button_label'         => 'Install',
+			'prompt_cooldown_days'        => 14,
+			'toast_offline_enabled'       => 1,
+			'toast_update_enabled'        => 1,
+			'delete_data_on_uninstall'    => 0,
 		);
 	}
 
@@ -126,6 +149,8 @@ final class Plugin {
 		}
 		$this->booted = true;
 
+		$this->maybe_upgrade();
+
 		$this->icons          = new IconGenerator();
 		$this->manifest       = new ManifestEndpoint();
 		$this->service_worker = new ServiceWorkerEndpoint();
@@ -138,14 +163,59 @@ final class Plugin {
 		$this->offline->register_hooks();
 		$this->frontend->register_hooks();
 
+		// Flag browser to clear cached HTML pages after login/logout so logged-in & logged-out views never mix.
+		add_action( 'wp_login', array( $this, 'flag_auth_cache_clear' ) );
+		add_action( 'wp_logout', array( $this, 'flag_auth_cache_clear' ) );
+
 		if ( is_admin() ) {
 			$this->admin->register_hooks();
+		}
+
+		if ( defined( 'WP_CLI' ) && WP_CLI ) {
+			CliCommand::register();
 		}
 
 		/**
 		 * Fires after KMBK App Engine Free Core has booted.
 		 */
 		do_action( 'kmbk_app_engine_loaded', $this );
+	}
+
+	/**
+	 * Run lightweight version upgrade routine.
+	 */
+	private function maybe_upgrade(): void {
+		$stored = (string) get_option( 'kmbk_app_engine_version', '' );
+		if ( KMBK_APP_ENGINE_VERSION !== $stored ) {
+			update_option( 'kmbk_app_engine_version', KMBK_APP_ENGINE_VERSION );
+			add_action(
+				'init',
+				static function (): void {
+					flush_rewrite_rules( false );
+				},
+				99
+			);
+		}
+	}
+
+	/**
+	 * Set a short-lived non-HttpOnly flag cookie so pwa-client.js tells the SW to clear cached HTML pages on auth change.
+	 */
+	public function flag_auth_cache_clear(): void {
+		if ( empty( $this->get_setting( 'clear_cache_on_auth', 1 ) ) || headers_sent() ) {
+			return;
+		}
+		setcookie(
+			'kmbkae_clear_pages',
+			'1',
+			array(
+				'expires'  => time() + 120,
+				'path'     => self::default_start_path(),
+				'secure'   => is_ssl(),
+				'httponly' => false,
+				'samesite' => 'Lax',
+			)
+		);
 	}
 
 	/**
