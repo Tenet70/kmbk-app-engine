@@ -135,11 +135,11 @@ final class OfflineEndpoint {
 			<?php esc_html_e( 'Try Again', 'kmbk-app-engine' ); ?>
 		</button>
 	</main>
-	<script>
-		window.addEventListener('online', function () {
-			window.location.reload();
-		});
-	</script>
+	<?php
+	wp_print_inline_script_tag(
+		"window.addEventListener('online', function () { window.location.reload(); });"
+	);
+	?>
 </body>
 </html>
 		<?php

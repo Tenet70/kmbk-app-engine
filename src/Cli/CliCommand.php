@@ -131,7 +131,10 @@ final class CliCommand {
 		if ( '' === $file || ! file_exists( $file ) ) {
 			\WP_CLI::error( 'Settings JSON file not found.' );
 		}
-		$raw  = file_get_contents( $file );
+		require_once ABSPATH . 'wp-admin/includes/file.php';
+		WP_Filesystem();
+		global $wp_filesystem;
+		$raw  = ( $wp_filesystem instanceof \WP_Filesystem_Base ) ? $wp_filesystem->get_contents( $file ) : false;
 		$data = is_string( $raw ) ? json_decode( $raw, true ) : null;
 		if ( ! is_array( $data ) || empty( $data['core'] ) || ! is_array( $data['core'] ) ) {
 			\WP_CLI::error( 'Invalid KMBK App Engine JSON payload.' );

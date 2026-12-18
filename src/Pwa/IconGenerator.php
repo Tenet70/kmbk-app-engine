@@ -134,7 +134,10 @@ final class IconGenerator {
 			return array();
 		}
 
-		$raw = file_get_contents( $source_path );
+		require_once ABSPATH . 'wp-admin/includes/file.php';
+		WP_Filesystem();
+		global $wp_filesystem;
+		$raw = ( $wp_filesystem instanceof \WP_Filesystem_Base ) ? $wp_filesystem->get_contents( $source_path ) : false;
 		if ( false === $raw ) {
 			return array();
 		}
@@ -260,7 +263,10 @@ final class IconGenerator {
 			return $this->resize_square_png( $source, $dest, $size );
 		}
 
-		$raw = file_get_contents( $source );
+		require_once ABSPATH . 'wp-admin/includes/file.php';
+		WP_Filesystem();
+		global $wp_filesystem;
+		$raw = ( $wp_filesystem instanceof \WP_Filesystem_Base ) ? $wp_filesystem->get_contents( $source ) : false;
 		if ( false === $raw ) {
 			return false;
 		}

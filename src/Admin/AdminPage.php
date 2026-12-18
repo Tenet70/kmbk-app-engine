@@ -107,6 +107,7 @@ final class AdminPage {
 			$results['manifest'] = array(
 				'ok'   => false,
 				'code' => 0,
+				/* translators: %s: Error message from wp_remote_get. */
 				'note' => sprintf( __( 'Could not reach manifest (%s). Check firewall or loopback requests.', 'kmbk-app-engine' ), $m_res->get_error_message() ),
 			);
 		} else {
@@ -118,8 +119,10 @@ final class AdminPage {
 				'ok'   => $ok,
 				'code' => $code,
 				'note' => $ok
+					/* translators: %s: Content-Type header value. */
 					? sprintf( __( 'HTTP 200 OK (%s) — Valid JSON manifest returned.', 'kmbk-app-engine' ), $ct ?: 'application/manifest+json' )
-					: sprintf( __( 'HTTP %d (%s) — Manifest did not return valid JSON. Try Flush Rewrite Rules.', 'kmbk-app-engine' ), $code, $ct ),
+					/* translators: 1: HTTP status code, 2: Content-Type header value. */
+					: sprintf( __( 'HTTP %1$d (%2$s) — Manifest did not return valid JSON. Try Flush Rewrite Rules.', 'kmbk-app-engine' ), $code, $ct ),
 			);
 		}
 
@@ -129,6 +132,7 @@ final class AdminPage {
 			$results['sw'] = array(
 				'ok'   => false,
 				'code' => 0,
+				/* translators: %s: Error message from wp_remote_head. */
 				'note' => sprintf( __( 'Could not reach Service Worker (%s).', 'kmbk-app-engine' ), $sw_res->get_error_message() ),
 			);
 		} else {
@@ -140,7 +144,9 @@ final class AdminPage {
 				'ok'   => $ok,
 				'code' => $code,
 				'note' => $ok
+					/* translators: 1: Content-Type header value, 2: Service-Worker-Allowed header value. */
 					? sprintf( __( 'HTTP 200 OK (%1$s, Service-Worker-Allowed: %2$s).', 'kmbk-app-engine' ), $ct, $allowed )
+					/* translators: 1: HTTP status code, 2: Content-Type header value, 3: Service-Worker-Allowed header value. */
 					: sprintf( __( 'HTTP %1$d (Content-Type: %2$s, Service-Worker-Allowed: %3$s) — Check Nginx/CDN rewrite or header rules.', 'kmbk-app-engine' ), $code, $ct ?: 'missing', $allowed ?: 'missing' ),
 			);
 		}
@@ -248,9 +254,13 @@ final class AdminPage {
 		}
 		check_admin_referer( 'kmbkae_import_settings', 'kmbkae_import_nonce' );
 
-		$msg = 'import_error';
-		if ( ! empty( $_FILES['kmbkae_import_file']['tmp_name'] ) && is_uploaded_file( (string) $_FILES['kmbkae_import_file']['tmp_name'] ) ) {
-			$raw  = file_get_contents( (string) $_FILES['kmbkae_import_file']['tmp_name'] );
+		$msg      = 'import_error';
+		$tmp_name = isset( $_FILES['kmbkae_import_file']['tmp_name'] ) ? sanitize_text_field( wp_unslash( $_FILES['kmbkae_import_file']['tmp_name'] ) ) : '';
+		if ( '' !== $tmp_name && is_uploaded_file( $tmp_name ) ) {
+			require_once ABSPATH . 'wp-admin/includes/file.php';
+			WP_Filesystem();
+			global $wp_filesystem;
+			$raw  = ( $wp_filesystem instanceof \WP_Filesystem_Base ) ? $wp_filesystem->get_contents( $tmp_name ) : false;
 			$data = is_string( $raw ) ? json_decode( $raw, true ) : null;
 			if ( is_array( $data ) && ! empty( $data['core'] ) && is_array( $data['core'] ) ) {
 				$allowed_keys = array_keys( Plugin::default_settings() );
@@ -321,8 +331,8 @@ final class AdminPage {
 				'utm_source'               => sanitize_key( (string) wp_unslash( $_POST['utm_source'] ?? 'pwa' ) ),
 				'utm_medium'               => sanitize_key( (string) wp_unslash( $_POST['utm_medium'] ?? 'homescreen' ) ),
 				'utm_campaign'             => sanitize_key( (string) wp_unslash( $_POST['utm_campaign'] ?? '' ) ),
-				'display'                  => in_array( $_POST['display'] ?? 'standalone', array( 'standalone', 'fullscreen', 'minimal-ui', 'browser' ), true ) ? sanitize_key( (string) $_POST['display'] ) : 'standalone',
-				'orientation'              => in_array( $_POST['orientation'] ?? 'any', array( 'any', 'portrait', 'landscape', 'natural' ), true ) ? sanitize_key( (string) $_POST['orientation'] ) : 'any',
+				'display'                  => in_array( sanitize_key( (string) wp_unslash( $_POST['display'] ?? 'standalone' ) ), array( 'standalone', 'fullscreen', 'minimal-ui', 'browser' ), true ) ? sanitize_key( (string) wp_unslash( $_POST['display'] ?? 'standalone' ) ) : 'standalone',
+				'orientation'              => in_array( sanitize_key( (string) wp_unslash( $_POST['orientation'] ?? 'any' ) ), array( 'any', 'portrait', 'landscape', 'natural' ), true ) ? sanitize_key( (string) wp_unslash( $_POST['orientation'] ?? 'any' ) ) : 'any',
 				'categories'               => $valid_cats,
 				'theme_color'              => sanitize_hex_color( (string) wp_unslash( $_POST['theme_color'] ?? '#0f172a' ) ) ?: '#0f172a',
 				'theme_color_dark'         => $dark_enabled ? ( sanitize_hex_color( $dark_color_raw ) ?: '#0f172a' ) : '',
@@ -535,6 +545,7 @@ final class AdminPage {
 				'label' => __( 'App Icons (192×192, 512×512, Maskable & iOS)', 'kmbk-app-engine' ),
 				'ok'    => ! empty( $icons['icon_192'] ) && ! empty( $icons['icon_512'] ) && ! empty( $icons['maskable_512'] ) && ! empty( $icons['apple_180'] ),
 				'note'  => ( ! empty( $icons['maskable_512'] ) && ! empty( $icons['apple_180'] ) )
+					/* translators: %d: Number of generated iOS splash screens. */
 					? sprintf( __( 'All PNG icons ready (%d iOS splash screens generated).', 'kmbk-app-engine' ), count( $splashes ) )
 					: __( 'Upload a 512×512 PNG under App Identity & Icons to auto-generate standard, maskable, Apple Touch & iOS splash screens.', 'kmbk-app-engine' ),
 			),
@@ -543,6 +554,7 @@ final class AdminPage {
 				'ok'    => empty( $conflicts ),
 				'note'  => empty( $conflicts )
 					? __( 'No competing Service Worker plugins detected.', 'kmbk-app-engine' )
+					/* translators: %s: Comma-separated list of conflicting plugin names. */
 					: sprintf( __( 'Potential Service Worker conflict detected with: %s.', 'kmbk-app-engine' ), implode( ', ', $conflicts ) ),
 			),
 		);
@@ -575,7 +587,10 @@ final class AdminPage {
 						<input type="hidden" name="kmbkae_action" value="bump_cache" />
 						<?php wp_nonce_field( 'kmbkae_quick_action', 'kmbkae_quick_nonce' ); ?>
 						<button type="submit" class="button button-primary">
-							<?php echo esc_html( sprintf( __( 'Clear & Bump SW Cache (v%s)', 'kmbk-app-engine' ), (string) $s['cache_version'] ) ); ?>
+							<?php
+							/* translators: %s: Service Worker cache version string. */
+							echo esc_html( sprintf( __( 'Clear & Bump SW Cache (v%s)', 'kmbk-app-engine' ), (string) $s['cache_version'] ) );
+							?>
 						</button>
 					</form>
 					<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display:inline-block;">
@@ -753,7 +768,10 @@ final class AdminPage {
 								<button type="button" class="button" id="kmbkae_clear_icon"><?php esc_html_e( 'Remove', 'kmbk-app-engine' ); ?></button>
 								<label style="display:block;margin-top:8px;">
 									<input type="checkbox" name="ios_splash_enabled" value="1" <?php checked( ! empty( $s['ios_splash_enabled'] ) ); ?> />
-									<?php echo esc_html( sprintf( __( 'Auto-generate branded iOS Splash Screens (%d currently active)', 'kmbk-app-engine' ), count( $splashes ) ) ); ?>
+									<?php
+									/* translators: %d: Number of active iOS splash screens. */
+									echo esc_html( sprintf( __( 'Auto-generate branded iOS Splash Screens (%d currently active)', 'kmbk-app-engine' ), count( $splashes ) ) );
+									?>
 								</label>
 								<label style="display:block;margin-top:4px;">
 									<input type="checkbox" name="kmbkae_regen_icons" value="1" />
