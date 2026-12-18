@@ -20,12 +20,14 @@
 		return !!(window.matchMedia && window.matchMedia('(display-mode: ' + mode + ')').matches);
 	}
 
-	var isStandalone = matchesDisplayMode('standalone') ||
+	var ua = window.navigator.userAgent || '';
+	var isKmbkApk = window.isKmbkAndroidApk === true || /KMBKAppEngineAPK/i.test(ua);
+
+	var isStandalone = isKmbkApk ||
+		matchesDisplayMode('standalone') ||
 		matchesDisplayMode('fullscreen') ||
 		matchesDisplayMode('minimal-ui') ||
 		window.navigator.standalone === true;
-
-	var ua = window.navigator.userAgent || '';
 	var isIpadOs = navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
 	var isIos = (/iphone|ipad|ipod/i.test(ua) || isIpadOs) && !window.MSStream;
 	var isAndroid = /android/i.test(ua);
@@ -260,18 +262,53 @@
 		var actions = document.createElement('div');
 		actions.className = 'kmbkae-banner-actions';
 
-		var installBtn = document.createElement('button');
-		installBtn.type = 'button';
-		installBtn.className = 'kmbkae-btn-primary';
-		installBtn.textContent = cfg.promptButton || 'Install';
-		installBtn.addEventListener('click', function () {
-			if (mode === 'ios') {
-				wrap.remove();
-				openIosSheet();
-			} else {
-				triggerNativeInstall(wrap);
+		if (mode === 'apk' && cfg.apkUrl) {
+			var apkLink = document.createElement('a');
+			apkLink.href = cfg.apkUrl;
+			apkLink.setAttribute('download', cfg.apkFileName || 'app.apk');
+			apkLink.className = 'kmbkae-btn-primary';
+			apkLink.style.textDecoration = 'none';
+			apkLink.textContent = cfg.apkButtonLabel || cfg.promptButton || 'Install APK';
+			apkLink.addEventListener('click', function () {
+				setDismissed();
+				reportInstallOnce('apk');
+				setTimeout(function () {
+					if (wrap && wrap.parentNode) wrap.remove();
+				}, 300);
+			});
+			actions.appendChild(apkLink);
+		} else {
+			if (mode === 'native' && isAndroid && cfg.apkUrl && cfg.apkBannerMode === 'both') {
+				var apkAlt = document.createElement('a');
+				apkAlt.href = cfg.apkUrl;
+				apkAlt.setAttribute('download', cfg.apkFileName || 'app.apk');
+				apkAlt.className = 'kmbkae-btn-apk-alt';
+				apkAlt.textContent = '.APK';
+				apkAlt.title = cfg.apkButtonLabel || 'Download Android .apk';
+				apkAlt.addEventListener('click', function () {
+					setDismissed();
+					reportInstallOnce('apk');
+					setTimeout(function () {
+						if (wrap && wrap.parentNode) wrap.remove();
+					}, 300);
+				});
+				actions.appendChild(apkAlt);
 			}
-		});
+
+			var installBtn = document.createElement('button');
+			installBtn.type = 'button';
+			installBtn.className = 'kmbkae-btn-primary';
+			installBtn.textContent = cfg.promptButton || 'Install';
+			installBtn.addEventListener('click', function () {
+				if (mode === 'ios') {
+					wrap.remove();
+					openIosSheet();
+				} else {
+					triggerNativeInstall(wrap);
+				}
+			});
+			actions.appendChild(installBtn);
+		}
 
 		var closeBtn = document.createElement('button');
 		closeBtn.type = 'button';
@@ -284,7 +321,6 @@
 			wrap.remove();
 		});
 
-		actions.appendChild(installBtn);
 		actions.appendChild(closeBtn);
 		inner.appendChild(actions);
 		wrap.appendChild(inner);
@@ -368,12 +404,31 @@
 		e.preventDefault();
 		deferredPrompt = e;
 		updateShortcodeButtons();
+		if (isAndroid && cfg.apkUrl && cfg.apkBannerMode === 'prefer_apk') {
+			return;
+		}
 		if (cfg.promptEnabled && !isStandalone && !isDismissed()) {
 			schedulePrompt(function () {
 				renderInstallBanner('native');
 			});
 		}
 	});
+
+	if (isAndroid && cfg.apkUrl && cfg.promptEnabled && !isStandalone && !isDismissed()) {
+		if (cfg.apkBannerMode === 'prefer_apk') {
+			schedulePrompt(function () {
+				renderInstallBanner('apk');
+			});
+		} else if (cfg.apkBannerMode === 'fallback' || cfg.apkBannerMode === 'both') {
+			setTimeout(function () {
+				if (!deferredPrompt && !isStandalone && !isDismissed() && !document.getElementById('kmbkae-install-banner')) {
+					schedulePrompt(function () {
+						renderInstallBanner('apk');
+					});
+				}
+			}, 3200);
+		}
+	}
 
 	window.addEventListener('appinstalled', function () {
 		deferredPrompt = null;
@@ -388,7 +443,7 @@
 		});
 	}
 
-	// 5. Wire up [kmbk_app_engine_install] shortcode & Gutenberg block buttons
+	// 5. Wire up [kmbk_app_engine_install] & [kmbk_app_android_apk] shortcode & Gutenberg block buttons
 	function updateShortcodeButtons() {
 		var btns = document.querySelectorAll('[data-kmbkae-install-trigger]');
 		btns.forEach(function (btn) {
@@ -397,15 +452,33 @@
 				btn.textContent = (cfg.i18n && cfg.i18n.alreadyInstalled) || 'App Installed';
 			}
 		});
+
+		if (isStandalone) {
+			var apkEls = document.querySelectorAll('[data-kmbkae-apk-card], [data-kmbkae-apk-download]');
+			apkEls.forEach(function (el) {
+				el.style.display = 'none';
+			});
+		}
 	}
 
 	document.addEventListener('click', function (e) {
+		var apkBtn = e.target && e.target.closest ? e.target.closest('[data-kmbkae-apk-download]') : null;
+		if (apkBtn) {
+			reportInstallOnce('apk');
+			return;
+		}
 		var trigger = e.target && e.target.closest ? e.target.closest('[data-kmbkae-install-trigger]') : null;
 		if (!trigger || isStandalone) return;
-		if (deferredPrompt) {
+		if (isAndroid && cfg.apkUrl && cfg.apkBannerMode === 'prefer_apk') {
+			window.location.href = cfg.apkUrl;
+			reportInstallOnce('apk');
+		} else if (deferredPrompt) {
 			triggerNativeInstall(document.getElementById('kmbkae-install-banner'));
 		} else if (isIos) {
 			openIosSheet();
+		} else if (isAndroid && cfg.apkUrl) {
+			window.location.href = cfg.apkUrl;
+			reportInstallOnce('apk');
 		} else {
 			showToast('Use your browser menu to install ' + (cfg.appName || 'this app') + '.');
 		}
