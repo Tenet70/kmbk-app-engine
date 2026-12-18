@@ -4,11 +4,11 @@ Tags: pwa, progressive web app, service worker, offline, add to home screen
 Requires at least: 6.2
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.2.0
+Stable tag: 1.2.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Progressive Web App engine for WordPress with Service Workers, auto maskable & iOS splash icons, WooCommerce-safe caching, WP-CLI, and Health Check.
+Turn WordPress into an installable PWA: service worker, install prompts, auto icons, offline mode, WooCommerce-safe caching. Pro adds Android APK.
 
 == Description ==
 
@@ -30,6 +30,9 @@ KMBK App Engine transforms any WordPress site into a fast, reliable, installable
 3. Review **KMBK App Engine -> Health & Setup** to confirm all live readiness probes are green.
 
 == Changelog ==
+
+= 1.2.1 =
+* Updated plugin descriptions.
 
 = 1.2.0 =
 * Detects the optional KMBK App Engine Pro Android app and treats it as an installed app.

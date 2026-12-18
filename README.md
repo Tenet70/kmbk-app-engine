@@ -1,8 +1,8 @@
 # KMBK App Engine — Modern WordPress PWA
 
-Turn any WordPress site into a fast, installable Progressive Web App with zero fragile webroot file writes, automatic Maskable + iOS touch & splash screen generation, richer install screenshots, WooCommerce-safe bounded caching, guided Android + iOS/iPadOS install prompts, Gutenberg block, WP-CLI, and a live HTTP endpoint Health Check.
+Turn any WordPress site into a fast, installable Progressive Web App: root-scoped Service Worker, auto icons & iOS splash screens, WooCommerce-safe caching, guided Android + iOS install prompts, Gutenberg block, WP-CLI and Health Check. Add KMBK App Engine Pro to build a signed Android APK.
 
-## Free Core Features (v1.2.0)
+## Free Core Features (v1.2.1)
 
 - **Dynamic Manifest & Root-Scoped Service Worker:** Served cleanly via `/kmbk-app-manifest.webmanifest` and `/kmbk-app-sw.js` (`Service-Worker-Allowed: /`) with automatic query fallbacks — works reliably on hardened hosts and subdirectory installs.
 - **Richer PWA Install UI & Modern Manifest Fields:** Upload mobile (narrow) & desktop (wide) screenshots to unlock Chrome/Edge's App-Store-style install dialog, configure W3C categories, `display_override`, `launch_handler` (`navigate-existing`), optional **UTM `start_url` tracking**, and Android **Web Share Target** (`share_target`).
